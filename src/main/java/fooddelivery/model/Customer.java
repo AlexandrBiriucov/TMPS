@@ -25,6 +25,8 @@ public class Customer {
     }
 
 
+    
+
     public String getLocation(){
         return this.location;
     }

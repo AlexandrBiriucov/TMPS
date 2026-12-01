@@ -6,19 +6,17 @@ import fooddelivery.model.Food;
 
 public class BaconDecorator extends FoodDecorator {
 
-BaconDecorator(Food food){
+    public BaconDecorator(Food food) {
         super(food);
-        
-        
-
     }
 
-     @Override
+    @Override
+    public String getName() {
+        return food.getName() + " + bacon";
+    }
+
+    @Override
     public BigDecimal getPrice() {
         return food.getPrice().add(new BigDecimal("3.00"));
     }
-
-    
-    
-
 }

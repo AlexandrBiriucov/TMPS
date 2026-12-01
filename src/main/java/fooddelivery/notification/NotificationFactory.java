@@ -1,13 +1,11 @@
 package fooddelivery.notification;
 
-import fooddelivery.model.Order;
-
+/** Factory Method (Lab 1): subclasses decide which notification channel to create. */
 public abstract class NotificationFactory {
+
     public Notifier create() {
-        Notifier notifier = createNotifier();
-        // notifier.notify();
-        return notifier;
+        return createNotifier();
     }
-    
+
     protected abstract Notifier createNotifier();
 }

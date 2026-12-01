@@ -1,12 +1,11 @@
 package fooddelivery.notification;
 
-import fooddelivery.model.*;
+import fooddelivery.observer.OrderObserver;
 
-
-public interface Notifier {
-    
-   void notify(Order order);
-
-
-
+/**
+ * A customer-facing notification channel (Lab 1 Factory Method product).
+ * In Lab 3 every channel is an {@link OrderObserver}, so the factories now
+ * produce observers that can be subscribed to order events.
+ */
+public interface Notifier extends OrderObserver {
 }

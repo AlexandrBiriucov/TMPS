@@ -719,3 +719,242 @@ Main --calls----> checkoutFacade.checkout(order)
 ## 6. Conclusion
 
 In this lab, I learned the theoretical concepts of structural design patterns and applied three of them to develop a simple food delivery project. The Decorator made it possible to add extras to a dish without creating a subclass for every combination, the Facade hid the steps of the checkout behind one method, and the Adapter allowed the app to use the Stripe API through the same simple payment interface as the other payment methods. Working with a real external API showed me why an adapter is useful: the rest of the code does not depend on the details of a third-party library, so it can be replaced or extended easily. By combining these patterns with the SOLID principles and the creational patterns from the previous labs, I learned how to organize classes and their relationships so that the code stays flexible, maintainable, and easier to extend with new functionality.
+
+# Food Delivery: Behavioral Design Patterns Report
+
+## 1. Project idea
+
+A simple food delivery app: a **customer** orders **food** from a **restaurant**, the order is **validated**, **paid**, **prepared** and **delivered**, and everybody involved (customer, kitchen, courier) is **informed** at every step.
+
+In this lab the project from Labs 1 and 2 was extended with three **behavioral design patterns**: **State**, **Observer** and **Chain of Responsibility**. They are not separate demos: one checkout passes through all three of them, plus the Facade, Adapter, Builder, Decorator and Factory Method from the earlier labs.
+
+## 2. What was done
+
+| # | Change | Before | After |
+|---|---|---|---|
+| 1 | Order status | none, an order was just data | `Order` is the **State context**: it holds an `OrderState` and delegates `pay()`, `advance()` and `cancel()` to it |
+| 2 | States | none | `CreatedState`, `PaidState`, `PreparingState`, `DeliveringState`, `DeliveredState`, `CancelledState` |
+| 3 | Order of the states | none | `OrderLifecycle` (built with a Builder) lists the steps; states ask it for their successor |
+| 4 | Notifications | `OrderService` called one `Notifier.notify(order)` | `OrderEventPublisher` (**subject**) notifies every subscribed `OrderObserver` after each state change |
+| 5 | Notifiers | `EmailNotifier`, `SMSNotifier` with `notify(Order)` | they are now **observers** (`Notifier extends OrderObserver`), still created by the Lab 1 factories |
+| 6 | New listeners | none | `KitchenDisplay` (ticket on PAID) and `CourierDispatcher` (courier on PREPARING) |
+| 7 | Validation | `OrderValidator.orderCheck` with a long `if` ladder and a duplicated loop | a **chain** of `OrderHandler`s, one rule each |
+| 8 | Restaurant check | hard-coded inside the facade | `RestaurantAvailableHandler` in the chain |
+| 9 | New rules | none | `OrderStatusHandler` (only CREATED orders can be checked out) and `MinimumAmountHandler` (min. 10.00) |
+| 10 | Failed payment | checkout just returned `false` | the order is cancelled, and observers are told |
+| 11 | `Main` | one checkout | five scenarios with labelled console output; uses Stripe if `STRIPE_SECRET_KEY` is set, otherwise `CardPayment` |
+| 12 | Tests | 5 test classes | + `StateTest`, `ObserverTest`, `ChainTest`, `BehavioralInteractionTest` (33 tests in total) |
+
+New packages:
+
+```
+fooddelivery/
+  Main.java      client code: builds the objects, wires them, runs the demo
+  model/         domain: Order (State context), Customer, Food, Menu, Restaurant, ...
+  state/         OrderState, AbstractOrderState, 6 concrete states, OrderLifecycle
+  observer/      OrderObserver, OrderSubject, OrderEventPublisher, OrderStatusEvent, KitchenDisplay, CourierDispatcher
+  validation/    OrderHandler, BaseOrderHandler, ValidationResult, 5 concrete handlers
+  notification/  Notifier (an observer) + Factory Method from Lab 1
+  service/ payment/ external/ decorator/ printing/ util/   (Labs 1-2)
+```
+
+## 3. Behavioral patterns used
+
+### State
+An order behaves differently depending on where it is in its life: a new order can be paid but not sent to the courier, a paid order can still be cancelled, an order that is already cooking cannot. Without the pattern this would be a `status` field and a `switch` in every method.
+
+- **Context:** `Order`. It keeps the current `OrderState` and only delegates: `pay()` -> `state.pay(this)`.
+- **State interface:** `OrderState` with `pay`, `advance`, `cancel`, `getName`, `isFinal`. Each action **returns** the next state, so only `Order` can change its own state.
+- **Concrete states:** `AbstractOrderState` refuses every action by default (throws `IllegalStateException`), and each concrete state overrides only what it allows:
+
+| State | pay | advance | cancel |
+|---|---|---|---|
+| CREATED | -> PAID | refused | -> CANCELLED |
+| PAID | refused | -> PREPARING | -> CANCELLED |
+| PREPARING | refused | -> DELIVERING | refused |
+| DELIVERING | refused | -> DELIVERED | refused |
+| DELIVERED / CANCELLED | refused | refused | refused |
+
+States do not create their successor with `new`. They ask the order's `OrderLifecycle` (`nextAfter(this)`). This is what keeps the pattern **open for extension**: to add a `ReadyForPickupState` between PREPARING and DELIVERING, you write one new class and list it in a lifecycle, and no existing state changes. `StateTest.newStateIsAddedWithANewClassAndALifecycleOnly` does exactly this.
+
+### Observer
+Many parts of the system care about an order changing state: the customer (e-mail, SMS), the kitchen, the courier service. The order should not know about any of them.
+
+- **Subject interface:** `OrderSubject` with `subscribe`, `unsubscribe`, `notifyObservers`.
+- **Concrete subject:** `OrderEventPublisher` keeps the list of observers. `Order` receives it through its Builder (`.events(publisher)`) and calls `notifyObservers(new OrderStatusEvent(order, from, to))` after every transition.
+- **Observer interface:** `OrderObserver.onStatusChanged(OrderStatusEvent)`.
+- **Concrete observers:** `EmailNotifier`, `SMSNotifier` (every change), `KitchenDisplay` (prints a ticket on PAID, removes it on PAID -> CANCELLED), `CourierDispatcher` (assigns a courier on PREPARING, frees them on DELIVERED).
+
+Observers can join and leave **at runtime**: in the demo the SMS observer unsubscribes after the order starts cooking, and the following changes are only sent by e-mail. A new listener (push notification, analytics) is just a new class that implements `OrderObserver`.
+
+### Chain of Responsibility
+Before checkout, an order must pass several independent checks. Previously they were all in one method of `OrderValidator`. Now each check is one handler, and the handlers are linked into a chain:
+
+```java
+OrderHandler validationChain = new NotEmptyHandler();
+validationChain.setNext(new OrderStatusHandler())
+        .setNext(new ItemQuantityHandler())
+        .setNext(new RestaurantAvailableHandler())
+        .setNext(new MinimumAmountHandler(new BigDecimal("10.00")));
+```
+
+- **Handler interface:** `OrderHandler` with `setNext` and `handle(Order) -> ValidationResult`.
+- **Base handler:** `BaseOrderHandler.handle` runs the handler's own `check`. If it fails, the chain stops with the reason; otherwise the order is passed to the next handler.
+- **Concrete handlers:** `NotEmptyHandler`, `OrderStatusHandler`, `ItemQuantityHandler`, `RestaurantAvailableHandler`, `MinimumAmountHandler`.
+
+`CheckoutFacade` only sees the first `OrderHandler`; it does not know how many handlers there are or what they check. A new rule is a new class added to the chain in `Main` (see `ChainTest.newHandlerIsAddedWithoutEditingExistingOnes`).
+
+### How the patterns interact
+`OrderStatusHandler` asks the **State** (`order.getStatus()`) whether the order may be checked out, so a cancelled or already paid order is stopped by the **Chain** before it can be charged twice. Each **State** transition is broadcast to the **Observers**. The whole sequence is started by the **Facade** from Lab 2, payment goes through the **Adapter**, and the order is created with the **Builder** and contains **Decorated** food.
+
+### Other behavioral patterns (not used)
+Strategy (pricing/discounts) and Command (cart actions with undo) were considered. The three chosen patterns fit existing problems in the project better: an order with no status, a single hard-coded notifier, and a long validation method.
+
+## 4. Class diagrams
+
+### 4.1 State
+
+```mermaid
+classDiagram
+    direction LR
+    class Order {
+        -OrderState state
+        -OrderLifecycle lifecycle
+        -OrderSubject events
+        +pay()
+        +advance()
+        +cancel()
+        +getStatus() String
+        -transitionTo(OrderState)
+    }
+    class OrderState {
+        <<interface>>
+        +getName() String
+        +pay(Order) OrderState
+        +advance(Order) OrderState
+        +cancel(Order) OrderState
+        +isFinal() boolean
+    }
+    class AbstractOrderState {
+        <<abstract>>
+        #nextStep(Order) OrderState
+        #refuse(Order, String) IllegalStateException
+    }
+    class OrderLifecycle {
+        +initial() OrderState
+        +nextAfter(OrderState) OrderState
+        +cancelled() OrderState
+        +standard()$ OrderLifecycle
+    }
+    Order o--> OrderState : current
+    Order --> OrderLifecycle
+    OrderState <|.. AbstractOrderState
+    AbstractOrderState <|-- CreatedState
+    AbstractOrderState <|-- PaidState
+    AbstractOrderState <|-- PreparingState
+    AbstractOrderState <|-- DeliveringState
+    AbstractOrderState <|-- DeliveredState
+    AbstractOrderState <|-- CancelledState
+    OrderLifecycle o--> OrderState : steps
+```
+
+### 4.2 Observer
+
+```mermaid
+classDiagram
+    direction LR
+    class OrderSubject {
+        <<interface>>
+        +subscribe(OrderObserver)
+        +unsubscribe(OrderObserver)
+        +notifyObservers(OrderStatusEvent)
+    }
+    class OrderObserver {
+        <<interface>>
+        +onStatusChanged(OrderStatusEvent)
+    }
+    class OrderStatusEvent {
+        <<record>>
+        +order() Order
+        +from() String
+        +to() String
+    }
+    class Notifier {
+        <<interface>>
+    }
+    OrderSubject <|.. OrderEventPublisher
+    OrderEventPublisher o--> OrderObserver : observers
+    OrderObserver <|-- Notifier
+    Notifier <|.. EmailNotifier
+    Notifier <|.. SMSNotifier
+    OrderObserver <|.. KitchenDisplay
+    OrderObserver <|.. CourierDispatcher
+    NotificationFactory <|-- EmailFactory
+    NotificationFactory <|-- SMSFactory
+    NotificationFactory ..> Notifier : creates
+    Order --> OrderSubject : announces changes
+    OrderObserver ..> OrderStatusEvent
+```
+
+### 4.3 Chain of Responsibility and the Facade
+
+```mermaid
+classDiagram
+    direction LR
+    class OrderHandler {
+        <<interface>>
+        +setNext(OrderHandler) OrderHandler
+        +handle(Order) ValidationResult
+    }
+    class BaseOrderHandler {
+        <<abstract>>
+        -OrderHandler next
+        +handle(Order) ValidationResult
+        #check(Order)* ValidationResult
+    }
+    class ValidationResult {
+        <<record>>
+        +valid() boolean
+        +reason() String
+    }
+    class CheckoutFacade {
+        -PaymentService paymentService
+        -OrderHandler validationChain
+        -OrderService orderService
+        +checkout(Order) boolean
+    }
+    OrderHandler <|.. BaseOrderHandler
+    BaseOrderHandler o--> OrderHandler : next
+    BaseOrderHandler <|-- NotEmptyHandler
+    BaseOrderHandler <|-- OrderStatusHandler
+    BaseOrderHandler <|-- ItemQuantityHandler
+    BaseOrderHandler <|-- RestaurantAvailableHandler
+    BaseOrderHandler <|-- MinimumAmountHandler
+    CheckoutFacade --> OrderHandler
+    CheckoutFacade --> PaymentService
+    CheckoutFacade --> OrderService
+    OrderHandler ..> ValidationResult
+```
+
+## 5. Flow of `checkout` (one path through all patterns)
+
+```
+Main --calls--> checkoutFacade.checkout(order)                       [Facade]
+                  ├─ validationChain.handle(order)                     [Chain of Responsibility]
+                  │     NotEmpty -> OrderStatus -> ItemQuantity -> RestaurantAvailable -> MinimumAmount
+                  │     (any handler fails -> stop, nothing is charged, state stays CREATED)
+                  ├─ paymentService.pay(total)                         [Adapter -> Stripe, or CardPayment]
+                  │     (declined -> order.cancel(): CREATED -> CANCELLED, observers notified)
+                  ├─ order.pay()                                       [State] CREATED -> PAID
+                  │     └─ events.notifyObservers(...)                 [Observer] Email, SMS, Kitchen
+                  └─ orderService.placeOrder(order)
+                        ├─ printer.print(order)
+                        └─ order.advance()                             [State] PAID -> PREPARING
+                              └─ events.notifyObservers(...)           [Observer] Email, SMS, Courier
+```
+
+The demo in `Main` then continues the same order: SMS unsubscribes, `advance()` twice (DELIVERING, DELIVERED), and a `cancel()` on the delivered order is refused by the state. It also shows two orders rejected by the chain (total too small, quantity 0) and a cancelled order that cannot be checked out.
+
+## 6. Conclusion
+
+State removed status checks from the order and made illegal actions impossible. Observer decoupled the order from everybody who reacts to it, and listeners can be added or removed at runtime. Chain of Responsibility turned one long validation method into small rules that can be added or reordered. All three are used through interfaces (`OrderState`, `OrderObserver`/`OrderSubject`, `OrderHandler`), and each can be extended by adding a class, as the tests show.

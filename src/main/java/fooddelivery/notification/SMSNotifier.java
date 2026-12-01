@@ -1,14 +1,13 @@
 package fooddelivery.notification;
 
-import fooddelivery.model.*;
+import fooddelivery.observer.OrderStatusEvent;
 
-public class SMSNotifier implements  Notifier{
-    
-   public void notify(Order order){
+/** Concrete observer: tells the customer about every status change by SMS. */
+public class SMSNotifier implements Notifier {
 
-    System.out.println("SMS notification sent" + order.getCustomer().getEmail());
-
-   }
-
-
+    @Override
+    public void onStatusChanged(OrderStatusEvent event) {
+        System.out.println("[SMS] Hi " + event.order().getCustomer().getName()
+                + ", order #" + event.order().getId() + ": " + event.from() + " -> " + event.to());
+    }
 }

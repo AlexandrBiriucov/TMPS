@@ -6,12 +6,20 @@ import fooddelivery.model.FoodConcrete;
 public class CheeseDecorator extends FoodDecorator{
     
 
-    CheeseDecorator(Food food){
+    public CheeseDecorator(Food food){
         super(food);
         
         
 
     }
+
+
+
+    @Override
+    public String getName() {                // <- new: name shows the extra
+        return food.getName() + " + cheese";
+    }
+    
 
      @Override
     public BigDecimal getPrice() {

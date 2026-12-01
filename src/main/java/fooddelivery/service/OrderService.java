@@ -1,36 +1,22 @@
 package fooddelivery.service;
 
-
 import fooddelivery.model.Order;
-import fooddelivery.notification.Notifier;
 import fooddelivery.printing.OrderPrinting;
+
+/**
+ * Hands a paid order to the restaurant: prints the receipt and starts preparation.
+ * Notifying people is no longer done here; observers react to the state change instead.
+ */
 public class OrderService {
-    
-    
-    private final Notifier notifier;
+
     private final OrderPrinting printer;
 
-
-    public OrderService(Notifier notifier, OrderPrinting printer){
-
-        this.notifier = notifier;
+    public OrderService(OrderPrinting printer) {
         this.printer = printer;
-
     }
 
-    public void  placeOrder(Order order){
-        notifier.notify(order);
+    public void placeOrder(Order order) {
         printer.print(order);
+        order.advance(); // PAID -> PREPARING
     }
-    
-
-    // public void sendNotification(Notifier notification){
-
-    //     notify();
-    // }
-    
-
-
-
-    
 }

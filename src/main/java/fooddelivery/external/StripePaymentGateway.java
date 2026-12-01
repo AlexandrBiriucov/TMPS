@@ -18,7 +18,10 @@ public class StripePaymentGateway {
 
         this.client = new StripeClient(secretKey);
         
-
+        
+    }
+    protected StripePaymentGateway(StripeClient client) {
+        this.client = client;
     }
 
 
